@@ -1,8 +1,19 @@
-const API_BASE = 'http://localhost:5000/api';
+const GRAPHQL_ENDPOINT = '/graphql';
 
-let currentGame = null; 
+let currentGame = null;
 
-// --- VIEW SWITCHING ---
+async function gql(query, variables = {}) {
+  const res = await fetch(GRAPHQL_ENDPOINT, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ query, variables }),
+  });
+  const json = await res.json();
+  if (json.errors) throw new Error(json.errors[0].message);
+  return json.data;
+}
+
+// VIEW SWITCHING
 document.querySelectorAll('.subnav-link').forEach((btn) => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('.subnav-link').forEach((b) => b.classList.remove('active'));
@@ -16,7 +27,7 @@ document.querySelectorAll('.subnav-link').forEach((btn) => {
   });
 });
 
-// --- SEARCH ---
+// SEARCH 
 document.getElementById('search-btn').addEventListener('click', doSearch);
 document.getElementById('search-input').addEventListener('keydown', (e) => {
   if (e.key === 'Enter') doSearch();
@@ -30,20 +41,28 @@ async function doSearch() {
   resultsEl.innerHTML = '<p class="empty-msg">Searching...</p>';
 
   try {
-    const res = await fetch(`${API_BASE}/search?title=${encodeURIComponent(title)}`);
-    const data = await res.json();
+    const data = await gql(`
+      query SearchGames($title: String!) {
+        searchGames(title: $title) {
+          id
+          title
+          thumb
+          cheapestPrice
+          cheapestDealID
+        }
+      }
+    `, { title });
 
-    if (!data.results || data.results.length === 0) {
+    const games = data.searchGames;
+    if (!games || games.length === 0) {
       resultsEl.innerHTML = '<p class="empty-msg">No games found.</p>';
       return;
     }
 
     resultsEl.innerHTML = '';
-    data.results.forEach((game) => {
-      resultsEl.appendChild(renderGameCard(game));
-    });
+    games.forEach((game) => resultsEl.appendChild(renderGameCard(game)));
   } catch (err) {
-    resultsEl.innerHTML = `<p class="empty-msg">Error: ${err.message}. Is the backend running?</p>`;
+    resultsEl.innerHTML = `<p class="empty-msg">Error: ${err.message}</p>`;
   }
 }
 
@@ -61,7 +80,7 @@ function renderGameCard(game) {
   return card;
 }
 
-// --- GAME DETAIL MODAL ---
+// GAME DETAIL
 async function openGameDetail(game) {
   currentGame = game;
   document.getElementById('modal-title').textContent = game.title;
@@ -76,21 +95,32 @@ document.getElementById('modal-close').addEventListener('click', () => {
   document.getElementById('detail-modal').classList.add('hidden');
 });
 
+// COMPARE / DEALS
 async function loadDeals(gameID) {
   const dealsEl = document.getElementById('modal-deals');
   dealsEl.innerHTML = '<p class="empty-msg">Loading prices...</p>';
 
   try {
-    const res = await fetch(`${API_BASE}/compare/${gameID}`);
-    const data = await res.json();
+    const data = await gql(`
+      query GetGameDeals($gameID: String!) {
+        getGameDeals(gameID: $gameID) {
+          deals {
+            store
+            price
+            savings
+          }
+        }
+      }
+    `, { gameID: String(gameID) });
 
-    if (!data.deals || data.deals.length === 0) {
+    const deals = data.getGameDeals?.deals;
+    if (!deals || deals.length === 0) {
       dealsEl.innerHTML = '<p class="empty-msg">No price data available.</p>';
       return;
     }
 
     dealsEl.innerHTML = '';
-    data.deals.forEach((deal) => {
+    deals.forEach((deal) => {
       const row = document.createElement('div');
       row.className = 'deal-row';
       row.innerHTML = `<span>${deal.store}</span><span class="price-tag">$${deal.price} (-${deal.savings})</span>`;
@@ -101,25 +131,24 @@ async function loadDeals(gameID) {
   }
 }
 
-// --- WISHLIST ---
+// WISHLIST
 document.getElementById('modal-wishlist-btn').addEventListener('click', async () => {
   if (!currentGame) return;
   try {
-    const res = await fetch(`${API_BASE}/wishlist`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        gameID: currentGame.id,
-        title: currentGame.title,
-        thumb: currentGame.thumb,
-      }),
+    const data = await gql(`
+      mutation AddToWishlist($gameID: String!, $title: String!, $thumb: String) {
+        addToWishlist(gameID: $gameID, title: $title, thumb: $thumb) {
+          success
+          message
+        }
+      }
+    `, {
+      gameID: String(currentGame.id),
+      title: currentGame.title,
+      thumb: currentGame.thumb || '',
     });
-    if (res.ok) {
-      alert(`${currentGame.title} added to wishlist!`);
-    } else {
-      const err = await res.json();
-      alert(err.error || 'Failed to add to wishlist');
-    }
+
+    alert(data.addToWishlist.message);
   } catch (err) {
     alert('Error: ' + err.message);
   }
@@ -130,30 +159,49 @@ async function loadWishlist() {
   el.innerHTML = '<p class="empty-msg">Loading...</p>';
 
   try {
-    const res = await fetch(`${API_BASE}/wishlist`);
-    const data = await res.json();
+    const data = await gql(`
+      query {
+        getWishlist {
+          id
+          game_id
+          title
+          thumb
+        }
+      }
+    `);
 
-    if (data.length === 0) {
+    const items = data.getWishlist;
+    if (!items || items.length === 0) {
       el.innerHTML = '<p class="empty-msg">Your wishlist is empty.</p>';
       return;
     }
 
     el.innerHTML = '';
-    data.forEach((item) => {
+    items.forEach((item) => {
       const card = document.createElement('div');
       card.className = 'game-card';
       card.innerHTML = `
         <img src="${item.thumb || 'https://via.placeholder.com/180x100?text=No+Image'}" alt="${item.title}" />
         <div class="info">
           <h4>${item.title}</h4>
-          <button class="remove-btn" data-id="${item.gameID || item.game_id}">Remove</button>
+          <button class="remove-btn" data-id="${item.game_id}">Remove</button>
         </div>
       `;
       card.querySelector('.remove-btn').addEventListener('click', async (e) => {
         e.stopPropagation();
-        const idToDelete = item.game_id || item.gameID;
-        await fetch(`${API_BASE}/wishlist/${idToDelete}`, { method: 'DELETE' });
-        loadWishlist();
+        try {
+          await gql(`
+            mutation RemoveFromWishlist($gameID: String!) {
+              removeFromWishlist(gameID: $gameID) {
+                success
+                message
+              }
+            }
+          `, { gameID: item.game_id });
+          loadWishlist();
+        } catch (err) {
+          alert('Error: ' + err.message);
+        }
       });
       el.appendChild(card);
     });
@@ -162,22 +210,31 @@ async function loadWishlist() {
   }
 }
 
-// --- REVIEWS ---
+// REVIEWS
 async function loadReviews(gameID) {
   const el = document.getElementById('modal-reviews');
   el.innerHTML = '<p class="empty-msg">Loading reviews...</p>';
 
   try {
-    const res = await fetch(`${API_BASE}/reviews/${gameID}`);
-    const data = await res.json();
+    const data = await gql(`
+      query GetReviews($gameID: String!) {
+        getReviews(gameID: $gameID) {
+          id
+          username
+          rating
+          comment
+        }
+      }
+    `, { gameID: String(gameID) });
 
-    if (data.length === 0) {
+    const reviews = data.getReviews;
+    if (!reviews || reviews.length === 0) {
       el.innerHTML = '<p class="empty-msg">No reviews yet. Be the first!</p>';
       return;
     }
 
     el.innerHTML = '';
-    data.forEach((r) => {
+    reviews.forEach((r) => {
       const row = document.createElement('div');
       row.className = 'review-row';
       row.innerHTML = `
@@ -190,13 +247,15 @@ async function loadReviews(gameID) {
       row.querySelector('.review-delete-btn').addEventListener('click', async () => {
         if (!confirm('Delete this review?')) return;
         try {
-          const res = await fetch(`${API_BASE}/reviews/${r.id}`, { method: 'DELETE' });
-          if (res.ok) {
-            loadReviews(gameID);
-          } else {
-            const err = await res.json();
-            alert(err.error || 'Failed to delete review');
-          }
+          await gql(`
+            mutation DeleteReview($id: Int!) {
+              deleteReview(id: $id) {
+                success
+                message
+              }
+            }
+          `, { id: r.id });
+          loadReviews(gameID);
         } catch (err) {
           alert('Error: ' + err.message);
         }
@@ -204,7 +263,7 @@ async function loadReviews(gameID) {
       el.appendChild(row);
     });
   } catch (err) {
-    el.innerHTML = '<p class="empty-msg">Error: ${err.message}</p>';
+    el.innerHTML = `<p class="empty-msg">Error: ${err.message}</p>`;
   }
 }
 
@@ -213,28 +272,30 @@ document.getElementById('review-form').addEventListener('submit', async (e) => {
   if (!currentGame) return;
 
   const username = document.getElementById('review-username').value.trim();
-  const rating = parseInt(document.getElementById('review-rating').value, 10);
-  const comment = document.getElementById('review-comment').value.trim();
+  const rating   = parseInt(document.getElementById('review-rating').value, 10);
+  const comment  = document.getElementById('review-comment').value.trim();
 
   try {
-    const res = await fetch(`${API_BASE}/reviews`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        gameID: currentGame.id,
-        title: currentGame.title,
-        username,
-        rating,
-        comment,
-      }),
+    const data = await gql(`
+      mutation AddReview($gameID: String!, $title: String, $username: String!, $rating: Int!, $comment: String) {
+        addReview(gameID: $gameID, title: $title, username: $username, rating: $rating, comment: $comment) {
+          success
+          message
+        }
+      }
+    `, {
+      gameID: String(currentGame.id),
+      title: currentGame.title,
+      username,
+      rating,
+      comment,
     });
 
-    if (res.ok) {
+    if (data.addReview.success) {
       document.getElementById('review-form').reset();
       loadReviews(currentGame.id);
     } else {
-      const err = await res.json();
-      alert(err.error || 'Failed to submit review');
+      alert(data.addReview.message);
     }
   } catch (err) {
     alert('Error: ' + err.message);
