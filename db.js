@@ -1,10 +1,12 @@
 const { DatabaseSync } = require('node:sqlite');
 const path = require('path');
 
-const DB_PATH = path.join(__dirname, 'database.sqlite');
+// In Docker, DB_PATH is set to /app/data/database.sqlite (a persistent volume folder).
+// Locally it falls back to the project root as before.
+const DB_PATH = process.env.DB_PATH || path.join(__dirname, 'database.sqlite');
+
 const db = new DatabaseSync(DB_PATH);
 
-// Create tables automatically if they don't exist yet — no manual import needed.
 db.exec(`
   CREATE TABLE IF NOT EXISTS wishlist (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

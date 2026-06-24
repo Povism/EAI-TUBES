@@ -1,0 +1,6 @@
+npm-debug.log
+*.sqlite
+.env
+.git
+.gitignore
+draft.html

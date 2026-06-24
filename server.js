@@ -1,37 +1,33 @@
-const express = require('express');
-const cors = require('cors');
+const express           = require('express');
+const path              = require('path');
+const { createHandler } = require('graphql-http/lib/use/express');
+const { buildSchema }   = require('graphql');
+const { ruruHTML }      = require('ruru/server');
 
-const searchRoutes = require('./routes/search');
-const compareRoutes = require('./routes/compare');
-const wishlistRoutes = require('./routes/wishlist');
-const reviewRoutes = require('./routes/reviews');
+const typeDefs  = require('./graphql/schema/index');
+const rootValue = require('./graphql/resolvers/index');
 
-const app = express();
-const PORT = process.env.PORT || 5000;
+const app    = express();
+const schema = buildSchema(typeDefs);
 
-app.use(cors());
-app.use(express.json());
+// ── Serve the HTML frontend as static files ──────────────────────────────────
+// index.html, style.css, script.js are all in the project root
+app.use(express.static(path.join(__dirname)));
 
-// Simple request logger
-app.use((req, res, next) => {
-  console.log(`[${new Date().toISOString()}] ${req.method} ${req.url}`);
-  next();
+// ── Ruru GraphQL Playground at /playground ───────────────────────────────────
+app.get('/playground', (req, res) => {
+  res.type('html');
+  res.end(ruruHTML({ endpoint: '/graphql' }));
 });
 
-// Routes
-app.use('/api/search', searchRoutes);
-app.use('/api/compare', compareRoutes);
-app.use('/api/wishlist', wishlistRoutes);
-app.use('/api/reviews', reviewRoutes);
+// ── GraphQL endpoint ─────────────────────────────────────────────────────────
+app.all('/graphql', createHandler({ schema, rootValue }));
 
-app.get('/', (req, res) => {
-  res.json({ message: 'Game Price Comparison API is running' });
-});
-
-app.use((req, res) => {
-  res.status(404).json({ error: 'Endpoint not found' });
-});
-
+// ── Start ────────────────────────────────────────────────────────────────────
+const PORT = process.env.PORT || 4000;
 app.listen(PORT, () => {
-  console.log(`Server running on http://localhost:${PORT}`);
+  console.log(`🚀 Server running on http://localhost:${PORT}`);
+  console.log(`🌐 Frontend:    http://localhost:${PORT}/`);
+  console.log(`💻 Playground:  http://localhost:${PORT}/playground`);
+  console.log(`📡 GraphQL API: http://localhost:${PORT}/graphql`);
 });
